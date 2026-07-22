@@ -38,10 +38,22 @@ Result QueueWGPU::Submit(const QueueSubmitDesc& queueSubmitDesc) {
 
     ExclusiveScope lock(m_Device.m_QueueLock);
 
-    WGPUSubmissionIndex submissionIndex = wgpuQueueSubmitForIndex(m_Device.GetQueue(), queueSubmitDesc.commandBufferNum, commandBuffers);
+#if defined(__EMSCRIPTEN__)
+    if (queueSubmitDesc.commandBufferNum)
+        wgpuQueueSubmit(m_Device.GetQueue(), queueSubmitDesc.commandBufferNum, commandBuffers);
+
+    for (uint32_t i = 0; i < queueSubmitDesc.signalFenceNum; i++)
+        ((FenceWGPU*)queueSubmitDesc.signalFences[i].fence)->Signal(queueSubmitDesc.signalFences[i].value);
+#else
+    WGPUSubmissionIndex submissionIndex = m_LastSubmissionIndex;
+    if (queueSubmitDesc.commandBufferNum) {
+        submissionIndex = wgpuQueueSubmitForIndex(m_Device.GetQueue(), queueSubmitDesc.commandBufferNum, commandBuffers);
+        m_LastSubmissionIndex = submissionIndex;
+    }
 
     for (uint32_t i = 0; i < queueSubmitDesc.signalFenceNum; i++)
         ((FenceWGPU*)queueSubmitDesc.signalFences[i].fence)->Signal(queueSubmitDesc.signalFences[i].value, submissionIndex);
+#endif
 
     return Result::SUCCESS;
 }

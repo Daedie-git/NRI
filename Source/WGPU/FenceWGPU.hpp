@@ -9,6 +9,16 @@ Result FenceWGPU::Create(uint64_t initialValue) {
 }
 
 uint64_t FenceWGPU::GetValue() const {
+#if defined(__EMSCRIPTEN__)
+    uint32_t completedNum = 0;
+    for (const FenceSubmissionWGPU& submission : m_Submissions) {
+        if (!WaitForFuture(m_Device.GetInstance(), submission.future, 0))
+            break;
+
+        m_CompletedValue = std::max(m_CompletedValue, submission.value);
+        completedNum++;
+    }
+#else
     // TODO: Fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects.
     std::lock_guard<std::mutex> lock(m_Mutex);
 
@@ -21,6 +31,7 @@ uint64_t FenceWGPU::GetValue() const {
         m_CompletedValue = std::max(m_CompletedValue, submission.value);
         completedNum++;
     }
+#endif
 
     if (completedNum) {
         m_Submissions.erase(m_Submissions.begin(), m_Submissions.begin() + completedNum);
@@ -33,6 +44,22 @@ void FenceWGPU::Wait(uint64_t value) {
     if (m_IsSwapChainSemaphore)
         return;
 
+#if defined(__EMSCRIPTEN__)
+    if (value <= GetValue() || value > m_SubmittedValue)
+        return;
+
+    uint32_t completedNum = 0;
+    for (const FenceSubmissionWGPU& submission : m_Submissions) {
+        WaitForFuture(m_Device.GetInstance(), submission.future);
+        m_CompletedValue = std::max(m_CompletedValue, submission.value);
+        completedNum++;
+        if (m_CompletedValue >= value)
+            break;
+    }
+
+    if (completedNum)
+        m_Submissions.erase(m_Submissions.begin(), m_Submissions.begin() + completedNum);
+#else
     std::unique_lock<std::mutex> lock(m_Mutex);
     while (m_CompletedValue < value) {
         m_ConditionVariable.wait(lock, [this, value] {
@@ -53,8 +80,22 @@ void FenceWGPU::Wait(uint64_t value) {
         if (completedNum)
             m_Submissions.erase(m_Submissions.begin(), m_Submissions.begin() + completedNum);
     }
+#endif
 }
 
+#if defined(__EMSCRIPTEN__)
+void FenceWGPU::Signal(uint64_t value) {
+    if (m_IsSwapChainSemaphore)
+        return;
+
+    WGPUQueueWorkDoneCallbackInfo callbackInfo = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
+    callbackInfo.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void*, void*) {};
+
+    m_SubmittedValue = std::max(m_SubmittedValue, value);
+    m_Submissions.push_back({value, wgpuQueueOnSubmittedWorkDone(m_Device.GetQueue(), callbackInfo)});
+}
+#else
 void FenceWGPU::Signal(uint64_t value, WGPUSubmissionIndex submissionIndex) {
     if (m_IsSwapChainSemaphore)
         return;
@@ -70,3 +111,4 @@ void FenceWGPU::Signal(uint64_t value, WGPUSubmissionIndex submissionIndex) {
 
     m_ConditionVariable.notify_all();
 }
+#endif
