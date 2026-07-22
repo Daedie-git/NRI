@@ -80,6 +80,10 @@ NriStruct(AndroidWindow) {  // Expects "__ANDROID__" platform macro
     void* nativeWindow;     //    ANativeWindow
 };
 
+NriStruct(WebWindow) { // Expects "__EMSCRIPTEN__" platform macro
+    const char* canvasSelector;
+};
+
 NriStruct(Window) {
     // Only one entity must be initialized
     Nri(WindowsWindow) windows;
@@ -87,6 +91,7 @@ NriStruct(Window) {
     Nri(WaylandWindow) wayland;
     Nri(MetalWindow) metal;
     Nri(AndroidWindow) android;
+    Nri(WebWindow) web;
 };
 
 NriStruct(ChromaticityCoords) {

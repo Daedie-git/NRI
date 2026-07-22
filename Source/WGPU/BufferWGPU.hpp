@@ -74,7 +74,11 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
         } context = {};
 
         WGPUBufferMapCallbackInfo callbackInfo = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+#if defined(__EMSCRIPTEN__)
+        callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
+#else
         callbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
+#endif
         callbackInfo.userdata1 = &context;
         callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*) {
             MapContext& context = *(MapContext*)userdata1;
@@ -84,13 +88,18 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
 
         size_t mapOffset = (size_t)AlignDown(m_MapOffset, 8);
         size_t mapSize = (size_t)Align(m_MapOffset + m_MapSize - mapOffset, 4);
-        wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
+        WGPUFuture mapFuture = wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
 
         // Poll the device so the readback callback can complete before we return
+#if defined(__EMSCRIPTEN__)
+        WaitForFuture(m_Device.GetInstance(), mapFuture);
+#else
+        MaybeUnused(mapFuture);
         while (!context.completed.load(std::memory_order_acquire)) {
             wgpuDevicePoll(m_Device, WGPU_TRUE, nullptr);
             wgpuInstanceProcessEvents(m_Device.GetInstance());
         }
+#endif
 
         if (context.status != WGPUMapAsyncStatus_Success) {
             m_MapOffset = 0;
@@ -112,6 +121,8 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
     if (m_CpuMemory.empty())
         m_CpuMemory.resize((size_t)Align(std::max<uint64_t>(m_Desc.size, 4), 4));
 
+    // The browser can't block on a GPU readback here: partial words come from the CPU copy
+#if !defined(__EMSCRIPTEN__)
     if (m_MapSize) {
         uint64_t end = offset + m_MapSize;
         uint64_t offsets[2];
@@ -141,6 +152,7 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
                 memcpy(m_CpuMemory.data() + offsets[i], words + i * 4, 4);
         }
     }
+#endif
 
     return m_CpuMemory.data() + offset;
 }

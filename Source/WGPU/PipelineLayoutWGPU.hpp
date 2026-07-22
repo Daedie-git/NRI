@@ -1017,7 +1017,9 @@ Result PipelineLayoutWGPU::CreatePipelineLayout(const ShaderDesc* shaderDescs, u
     WGPUPipelineLayoutDescriptor desc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
     desc.bindGroupLayoutCount = bindGroupLayoutNum;
     desc.bindGroupLayouts = bindGroupLayoutNum ? (WGPUBindGroupLayout*)bindGroupLayouts : nullptr;
+#if !defined(__EMSCRIPTEN__)
     desc.immediateSize = m_ImmediateDataSize;
+#endif
 
     pipelineLayout = wgpuDeviceCreatePipelineLayout(m_Device, &desc);
 

@@ -1,5 +1,20 @@
 // © 2026 NVIDIA Corporation
 
+#if defined(__EMSCRIPTEN__)
+void FenceWGPU::Signal(uint64_t value) {
+    ExclusiveScope lock(m_Lock);
+
+    if (m_IsSwapChainSemaphore)
+        return;
+
+    WGPUQueueWorkDoneCallbackInfo callbackInfo = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
+    callbackInfo.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void*, void*) {};
+
+    m_SubmittedValue = std::max(m_SubmittedValue, value);
+    m_Submissions.push_back({value, wgpuQueueOnSubmittedWorkDone(m_Device.GetQueue(), callbackInfo)});
+}
+#else
 void FenceWGPU::Signal(uint64_t value, WGPUSubmissionIndex submissionIndex) {
     if (m_IsSwapChainSemaphore)
         return;
@@ -15,6 +30,7 @@ void FenceWGPU::Signal(uint64_t value, WGPUSubmissionIndex submissionIndex) {
 
     m_ConditionVariable.notify_all();
 }
+#endif
 
 Result FenceWGPU::Create(uint64_t initialValue) {
     m_IsSwapChainSemaphore = initialValue == SWAPCHAIN_SEMAPHORE;
@@ -24,7 +40,45 @@ Result FenceWGPU::Create(uint64_t initialValue) {
     return Result::SUCCESS;
 }
 
+bool FenceWGPU::IsSatisfiedBySubmissionOrder(uint64_t value) {
+#if defined(__EMSCRIPTEN__)
+    ExclusiveScope lock(m_Lock);
+#else
+    std::lock_guard<std::mutex> lock(m_Mutex);
+#endif
+
+    return m_IsSwapChainSemaphore || value <= m_SubmittedValue;
+}
+
 void FenceWGPU::Wait(uint64_t value) {
+#if defined(__EMSCRIPTEN__)
+    FenceSubmissionWGPU targetSubmission = {};
+    bool hasTargetSubmission = false;
+    {
+        ExclusiveScope lock(m_Lock);
+
+        if (m_IsSwapChainSemaphore || value <= UpdateCompletedValue() || value > m_SubmittedValue)
+            return;
+
+        uint64_t submittedValue = m_CompletedValue;
+        for (const FenceSubmissionWGPU& submission : m_Submissions) {
+            submittedValue = std::max(submittedValue, submission.value);
+            if (submittedValue >= value) {
+                targetSubmission = submission;
+                hasTargetSubmission = true;
+                break;
+            }
+        }
+    }
+
+    if (!hasTargetSubmission)
+        return;
+
+    WaitForFuture(m_Device.GetInstance(), targetSubmission.future);
+
+    ExclusiveScope lock(m_Lock);
+    UpdateCompletedValue();
+#else
     if (m_IsSwapChainSemaphore)
         return;
 
@@ -48,12 +102,31 @@ void FenceWGPU::Wait(uint64_t value) {
         if (completedNum)
             m_Submissions.erase(m_Submissions.begin(), m_Submissions.begin() + completedNum);
     }
+#endif
 }
 
 uint64_t FenceWGPU::GetValue() {
-    // TODO: fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects
+#if defined(__EMSCRIPTEN__)
+    ExclusiveScope lock(m_Lock);
+#else
     std::lock_guard<std::mutex> lock(m_Mutex);
+#endif
 
+    return UpdateCompletedValue();
+}
+
+uint64_t FenceWGPU::UpdateCompletedValue() {
+#if defined(__EMSCRIPTEN__)
+    uint32_t completedNum = 0;
+    for (const FenceSubmissionWGPU& submission : m_Submissions) {
+        if (!WaitForFuture(m_Device.GetInstance(), submission.future, 0))
+            break;
+
+        m_CompletedValue = std::max(m_CompletedValue, submission.value);
+        completedNum++;
+    }
+#else
+    // TODO: fences are emulated with WGPUSubmissionIndex polling, not native timeline fence objects
     uint32_t completedNum = 0;
     for (const FenceSubmissionWGPU& submission : m_Submissions) {
         WGPUSubmissionIndex index = submission.index;
@@ -63,6 +136,7 @@ uint64_t FenceWGPU::GetValue() {
         m_CompletedValue = std::max(m_CompletedValue, submission.value);
         completedNum++;
     }
+#endif
 
     if (completedNum) {
         m_Submissions.erase(m_Submissions.begin(), m_Submissions.begin() + completedNum);

@@ -57,6 +57,11 @@ SwapChainWGPU::~SwapChainWGPU() {
 Result SwapChainWGPU::Create(const SwapChainDesc& swapChainDesc) {
     WGPUChainedStruct* surfaceSource = nullptr;
 
+#if defined(__EMSCRIPTEN__)
+    WGPUEmscriptenSurfaceSourceCanvasHTMLSelector surfaceSourceCanvas = WGPU_EMSCRIPTEN_SURFACE_SOURCE_CANVAS_HTML_SELECTOR_INIT;
+    surfaceSourceCanvas.selector = WGPUString(swapChainDesc.window.web.canvasSelector ? swapChainDesc.window.web.canvasSelector : "#canvas");
+    surfaceSource = &surfaceSourceCanvas.chain;
+#endif
 #if defined(_WIN32)
     WGPUSurfaceSourceWindowsHWND surfaceSourceWindows = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
     if (swapChainDesc.window.windows.hwnd) {
@@ -107,12 +112,16 @@ Result SwapChainWGPU::Create(const SwapChainDesc& swapChainDesc) {
     WGPUTextureFormat format = GetSurfaceFormat(capabilities, swapChainDesc.format);
     WGPUPresentMode presentMode = GetSurfacePresentMode(capabilities, swapChainDesc.flags);
     WGPUCompositeAlphaMode alphaMode = GetSurfaceAlphaMode(capabilities);
+#if defined(__EMSCRIPTEN__)
+    WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment;
+#else
     WGPUTextureUsage usage = (WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst) & capabilities.usages;
 
     // TODO: remove this workaround when wgpu-native stops reporting "CopyDst" as "CopySrc".
     // See https://github.com/gfx-rs/wgpu-native/blob/v29.0.1.1/src/conv.rs#L1759-L1766
     if (wgpuGetVersion() == 0x1D000101 && (capabilities.usages & WGPUTextureUsage_CopySrc)) // v29.0.1.1
         usage |= WGPUTextureUsage_CopyDst;
+#endif
 
     wgpuSurfaceCapabilitiesFreeMembers(capabilities);
 
@@ -152,8 +161,13 @@ NRI_INLINE Result SwapChainWGPU::GetDisplayRefreshInfo(DisplayRefreshInfo& info)
 }
 
 Result SwapChainWGPU::GetDisplayDesc(DisplayDesc& displayDesc) {
+#if defined(__EMSCRIPTEN__)
+    MaybeUnused(displayDesc);
+    return Result::UNSUPPORTED;
+#else
     // TODO: add display queries for X11, Wayland, and macOS
     return DisplayDescHelper::GetDisplayDesc(m_Window.windows.hwnd, displayDesc);
+#endif
 }
 
 Result SwapChainWGPU::AcquireNextTexture(uint32_t& textureIndex) {
@@ -179,7 +193,12 @@ Result SwapChainWGPU::WaitForPresent() {
 }
 
 Result SwapChainWGPU::Present() {
+#if defined(__EMSCRIPTEN__)
+    // Browser canvas textures are presented automatically when the animation-frame callback returns.
+    WGPUStatus status = WGPUStatus_Success;
+#else
     WGPUStatus status = wgpuSurfacePresent(m_Surface);
+#endif
     if (m_CurrentTextureIndex != uint32_t(-1)) {
         m_Textures[m_CurrentTextureIndex]->DetachSurfaceTexture();
         m_CurrentTextureIndex = uint32_t(-1);
