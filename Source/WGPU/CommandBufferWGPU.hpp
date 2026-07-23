@@ -648,7 +648,9 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
         out.loadOp = GetLoadOp(in.loadOp);
         out.storeOp = GetStoreOp(in.storeOp);
 
-        if (formatProps.isInteger && formatProps.isSigned)
+        if (in.loadOp != LoadOp::CLEAR)
+            out.clearValue = {0.0, 0.0, 0.0, 0.0};
+        else if (formatProps.isInteger && formatProps.isSigned)
             out.clearValue = {double(in.clearValue.color.i.x), double(in.clearValue.color.i.y), double(in.clearValue.color.i.z), double(in.clearValue.color.i.w)};
         else if (formatProps.isInteger)
             out.clearValue = {double(in.clearValue.color.ui.x), double(in.clearValue.color.ui.y), double(in.clearValue.color.ui.z), double(in.clearValue.color.ui.w)};
@@ -705,7 +707,7 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
             if (!isReadOnly) {
                 depthStencilAttachment.depthLoadOp = GetLoadOp(depth.loadOp);
                 depthStencilAttachment.depthStoreOp = GetStoreOp(depth.storeOp);
-                depthStencilAttachment.depthClearValue = depth.clearValue.depthStencil.depth;
+                depthStencilAttachment.depthClearValue = depth.loadOp == LoadOp::CLEAR ? depth.clearValue.depthStencil.depth : 0.0f;
             }
         }
 
@@ -716,7 +718,7 @@ void CommandBufferWGPU::BeginRendering(const RenderingDesc& renderingDesc) {
             if (!isReadOnly) {
                 depthStencilAttachment.stencilLoadOp = GetLoadOp(stencil.loadOp);
                 depthStencilAttachment.stencilStoreOp = GetStoreOp(stencil.storeOp);
-                depthStencilAttachment.stencilClearValue = stencil.clearValue.depthStencil.stencil;
+                depthStencilAttachment.stencilClearValue = stencil.loadOp == LoadOp::CLEAR ? stencil.clearValue.depthStencil.stencil : 0u;
             }
         }
 
