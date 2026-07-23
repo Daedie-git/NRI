@@ -479,8 +479,10 @@ void DeviceWGPU::ReleaseHostCopyContext(HostCopyContextWGPU& context) {
 void DeviceWGPU::FillDesc(const AdapterDesc& adapterDesc) {
     m_Desc.adapterDesc = adapterDesc;
     m_Desc.adapterDesc.queueNum[(uint32_t)QueueType::GRAPHICS] = 1;
-    m_Desc.adapterDesc.queueNum[(uint32_t)QueueType::COMPUTE] = 0;
-    m_Desc.adapterDesc.queueNum[(uint32_t)QueueType::COPY] = 0;
+    // WebGPU exposes one universal queue. Publish logical views for NRI clients that
+    // model graphics, compute, and transfer independently.
+    m_Desc.adapterDesc.queueNum[(uint32_t)QueueType::COMPUTE] = 1;
+    m_Desc.adapterDesc.queueNum[(uint32_t)QueueType::COPY] = 1;
 
     WGPULimits limits = WGPU_LIMITS_INIT;
     wgpuDeviceGetLimits(m_Device, &limits);
