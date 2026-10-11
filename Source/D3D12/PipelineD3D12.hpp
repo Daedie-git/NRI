@@ -507,8 +507,8 @@ Result PipelineD3D12::Create(const ComputePipelineDesc& computePipelineDesc) {
     if (lib) {
         ExclusiveScope lock(cache->GetStoreLock());
 
-        hr = lib->StorePipeline(cacheName, m_PipelineState);
-        NRI_RETURN_ON_BAD_HRESULT(&m_Device, hr, "ID3D12PipelineLibrary::StorePipeline");
+        // A concurrent creation may have stored the same pipeline first. The PSO we created is still valid.
+        lib->StorePipeline(cacheName, m_PipelineState);
     }
 
     return Result::SUCCESS;
