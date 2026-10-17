@@ -67,6 +67,10 @@ struct DeviceWGPU final : public DeviceBase {
         return m_Desc;
     }
 
+    inline bool IsMultiDrawIndirectSupported() const {
+        return m_IsMultiDrawIndirectSupported;
+    }
+
     void Destruct() override;
     Result FillFunctionTable(CoreInterface& table) const override;
     Result FillFunctionTable(LegacyInterface& table) const override;
@@ -115,6 +119,7 @@ private:
     WGPUQueue m_Queue = nullptr;
     bool m_IsTimestampQueryInsidePassesSupported = false;
     bool m_IsSubgroupsSupported = false;
+    bool m_IsMultiDrawIndirectSupported = false;
 };
 
 } // namespace nri
