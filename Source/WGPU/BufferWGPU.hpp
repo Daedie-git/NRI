@@ -1,6 +1,29 @@
 // © 2026 NVIDIA Corporation
 
+#if defined(__EMSCRIPTEN__)
+// Applications that map from a frame callback (which cannot suspend) opt in to deferred readback maps.
+static bool g_NonBlockingReadbackMaps = false;
+extern "C" void nriWGPUSetNonBlockingReadbackMaps(bool enabled) {
+    g_NonBlockingReadbackMaps = enabled;
+}
+
+struct BufferWGPU::PendingMap {
+    bool completed = false;
+    bool orphaned = false;
+    WGPUMapAsyncStatus status = WGPUMapAsyncStatus_Error;
+};
+#endif
+
 BufferWGPU::~BufferWGPU() {
+#if defined(__EMSCRIPTEN__)
+    // An in-flight callback frees its own context once its buffer is gone.
+    if (m_PendingMap) {
+        if (m_PendingMap->completed)
+            delete m_PendingMap;
+        else
+            m_PendingMap->orphaned = true;
+    }
+#endif
     if (m_Buffer)
         wgpuBufferRelease(m_Buffer);
 }
@@ -68,38 +91,70 @@ void* BufferWGPU::Map(uint64_t offset, uint64_t size) {
     m_MapSize = size == WHOLE_SIZE ? m_Desc.size - offset : size;
 
     if (m_MemoryLocation == MemoryLocation::HOST_READBACK) {
-        struct MapContext {
-            std::atomic<bool> completed = false;
-            WGPUMapAsyncStatus status;
-        } context = {};
-
-        WGPUBufferMapCallbackInfo callbackInfo = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
-#if defined(__EMSCRIPTEN__)
-        callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
-#else
-        callbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
-#endif
-        callbackInfo.userdata1 = &context;
-        callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*) {
-            MapContext& context = *(MapContext*)userdata1;
-            context.status = status;
-            context.completed.store(true, std::memory_order_release);
-        };
-
         size_t mapOffset = (size_t)AlignDown(m_MapOffset, 8);
         size_t mapSize = (size_t)Align(m_MapOffset + m_MapSize - mapOffset, 4);
-        WGPUFuture mapFuture = wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
+        struct MapContext {
+            std::atomic<bool> completed = false;
+            WGPUMapAsyncStatus status = WGPUMapAsyncStatus_Error;
+        } context;
 
-        // Poll the device so the readback callback can complete before we return
 #if defined(__EMSCRIPTEN__)
-        WaitForFuture(m_Device.GetInstance(), mapFuture);
-#else
-        MaybeUnused(mapFuture);
-        while (!context.completed.load(std::memory_order_acquire)) {
-            wgpuDevicePoll(m_Device, WGPU_TRUE, nullptr);
-            wgpuInstanceProcessEvents(m_Device.GetInstance());
-        }
+        if (g_NonBlockingReadbackMaps) {
+            if (!m_PendingMap) {
+                m_PendingMap = new PendingMap;
+                WGPUBufferMapCallbackInfo callbackInfo = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+                callbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+                callbackInfo.userdata1 = m_PendingMap;
+                callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*) {
+                    PendingMap* pending = (PendingMap*)userdata1;
+                    if (pending->orphaned) {
+                        delete pending;
+                        return;
+                    }
+
+                    pending->completed = true;
+                    pending->status = status;
+                };
+                wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
+
+                return nullptr;
+            }
+
+            if (!m_PendingMap->completed)
+                return nullptr;
+
+            context.status = m_PendingMap->status;
+            delete m_PendingMap;
+            m_PendingMap = nullptr;
+        } else
 #endif
+        {
+            WGPUBufferMapCallbackInfo callbackInfo = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+#if defined(__EMSCRIPTEN__)
+            callbackInfo.mode = WGPUCallbackMode_WaitAnyOnly;
+#else
+            callbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
+#endif
+            callbackInfo.userdata1 = &context;
+            callbackInfo.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*) {
+                MapContext& context = *(MapContext*)userdata1;
+                context.status = status;
+                context.completed.store(true, std::memory_order_release);
+            };
+
+            WGPUFuture mapFuture = wgpuBufferMapAsync(m_Buffer, WGPUMapMode_Read, mapOffset, mapSize, callbackInfo);
+
+            // Poll the device so the readback callback can complete before we return
+#if defined(__EMSCRIPTEN__)
+            WaitForFuture(m_Device.GetInstance(), mapFuture);
+#else
+            MaybeUnused(mapFuture);
+            while (!context.completed.load(std::memory_order_acquire)) {
+                wgpuDevicePoll(m_Device, WGPU_TRUE, nullptr);
+                wgpuInstanceProcessEvents(m_Device.GetInstance());
+            }
+#endif
+        }
 
         if (context.status != WGPUMapAsyncStatus_Success) {
             m_MapOffset = 0;
