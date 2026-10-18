@@ -35,6 +35,7 @@ struct BufferWGPU final : public DebugNameBase {
     Result Create(const BufferDesc& bufferDesc);
     Result Create(const BufferDesc& bufferDesc, MemoryLocation memoryLocation);
     Result SetHostVisible(MemoryLocation memoryLocation);
+    void FlushHostWrites(uint64_t offset, uint64_t size); // queues the CPU copy of an upload buffer range before GPU reads
 
     // DebugNameBase
 
