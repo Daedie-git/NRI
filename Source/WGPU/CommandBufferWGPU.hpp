@@ -900,6 +900,7 @@ void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
 void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
     if (!m_RenderPass)
         return;
+    g_IndirectDrawCommands += drawNum != 0;
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
@@ -921,7 +922,8 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
     }
 #endif
 
-    // Without multi-draw a count buffer cannot be honored, and the device does not advertise "drawIndirectCount"
+    // Without multi-draw-indirect the GPU count cannot cap the loop: every record is drawn, so the producer must have
+    // zeroed the records it did not write (an empty record draws nothing)
     MaybeUnused(countBuffer, countBufferOffset);
 
     for (uint32_t i = 0; i < drawNum; i++)
@@ -938,6 +940,7 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
 
     if (!m_RenderPass)
         return;
+    g_IndirectDrawCommands += drawNum != 0;
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
@@ -959,7 +962,7 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
     }
 #endif
 
-    // Without multi-draw a count buffer cannot be honored, and the device does not advertise "drawIndirectCount"
+    // See "DrawIndirect": records beyond the GPU count must have been zeroed by the producer
     MaybeUnused(countBuffer, countBufferOffset);
 
     for (uint32_t i = 0; i < drawNum; i++)
