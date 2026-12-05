@@ -900,7 +900,6 @@ void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
 void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
     if (!m_RenderPass)
         return;
-    g_IndirectDrawCommands += drawNum != 0;
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
@@ -913,6 +912,8 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
 
     const BufferWGPU& bufferWGPU = (BufferWGPU&)buffer;
 #if defined(__EMSCRIPTEN__)
+    g_IndirectDrawCommands += drawNum != 0;
+
     // Multi-draw reads tightly packed arguments; other strides fall back to one draw per record
     if (m_Device.IsMultiDrawIndirectSupported() && (drawNum <= 1 || stride == sizeof(DrawDesc))) {
         WGPUBuffer count = countBuffer ? (WGPUBuffer)*(const BufferWGPU*)countBuffer : nullptr;
@@ -940,7 +941,6 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
 
     if (!m_RenderPass)
         return;
-    g_IndirectDrawCommands += drawNum != 0;
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
@@ -953,6 +953,8 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
 
     const BufferWGPU& bufferWGPU = (BufferWGPU&)buffer;
 #if defined(__EMSCRIPTEN__)
+    g_IndirectDrawCommands += drawNum != 0;
+
     // Multi-draw reads tightly packed arguments; other strides fall back to one draw per record
     if (m_Device.IsMultiDrawIndirectSupported() && (drawNum <= 1 || stride == sizeof(DrawIndexedDesc))) {
         WGPUBuffer count = countBuffer ? (WGPUBuffer)*(const BufferWGPU*)countBuffer : nullptr;
