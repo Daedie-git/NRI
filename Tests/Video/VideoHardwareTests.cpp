@@ -2,11 +2,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <vector>
 
-#if defined(__linux__) && NRI_ENABLE_VK_SUPPORT
+#if NRI_ENABLE_VK_SUPPORT
+#    include "SharedExternal.h" // Include before NRI.h for the platform headers.
 #    include <vulkan/vulkan.h>
 #endif
 
@@ -14,6 +16,9 @@
 
 #include "Extensions/NRIDeviceCreation.h"
 #include "Extensions/NRIVideo.h"
+#if NRI_ENABLE_VK_SUPPORT
+#    include "Extensions/NRIWrapperVK.h"
+#endif
 
 #if NRI_ENABLE_D3D12_SUPPORT
 constexpr bool NRI_VIDEO_HAS_D3D12_SUPPORT = true;
@@ -41,41 +46,83 @@ struct DeviceOwner {
     nri::Device* device = nullptr;
 };
 
-nri::Result CreateHardwareDevice(nri::DeviceCreationDesc desc, nri::Device*& device) {
-    desc.enableGraphicsAPIValidation = desc.graphicsAPI == nri::GraphicsAPI::VK;
-#if defined(__linux__) && NRI_ENABLE_VK_SUPPORT
-    if (desc.enableGraphicsAPIValidation) {
-        constexpr char layer[] = "VK_LAYER_KHRONOS_validation";
-        static const bool unwrap = [&] {
-            constexpr uint32_t affectedDriver = (610u << 22) | (57u << 14) | (4u << 6);
-            if (desc.adapterDesc->vendor != nri::Vendor::NVIDIA || desc.adapterDesc->driverVersion != affectedDriver)
-                return false;
+#if NRI_ENABLE_VK_SUPPORT
+constexpr char validationLayer[] = "VK_LAYER_KHRONOS_validation";
 
-            uint32_t count = 0;
-            if (vkEnumerateInstanceExtensionProperties(layer, &count, nullptr) != VK_SUCCESS || count == 0)
-                return false;
-            std::vector<VkExtensionProperties> extensions(count);
-            if (vkEnumerateInstanceExtensionProperties(layer, &count, extensions.data()) != VK_SUCCESS)
-                return false;
-            for (uint32_t i = 0; i < count; i++) {
-                if (std::strcmp(extensions[i].extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0)
-                    return true;
-            }
-            return false;
-        }();
-        if (unwrap) {
-            const VkBool32 uniqueHandles = VK_FALSE;
-            const VkLayerSettingEXT setting = {layer, "unique_handles", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &uniqueHandles};
-            const VkLayerSettingsCreateInfoEXT settings = {VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT, nullptr, 1, &setting};
-            const char* extension = VK_EXT_LAYER_SETTINGS_EXTENSION_NAME;
-            desc.vkExtensions.instanceExtensions = &extension;
-            desc.vkExtensions.instanceExtensionNum = 1;
-            desc.vkInstanceCreateInfoNext = &settings;
-            return nri::nriCreateDevice(desc, device);
-        }
+struct VulkanLoader {
+    ~VulkanLoader() {
+        if (library)
+            nri::UnloadSharedLibrary(*library);
+    }
+
+    nri::Library* library = nri::LoadSharedLibrary(NRI_VULKAN_LOADER_NAME);
+};
+
+void CreateValidatedDevice(nri::DeviceCreationDesc desc, nri::Device*& device) {
+    VulkanLoader loader;
+    REQUIRE(loader.library);
+    const auto getProc = (PFN_vkGetInstanceProcAddr)nri::GetSharedLibraryFunction(*loader.library, "vkGetInstanceProcAddr");
+    REQUIRE(getProc);
+    const auto enumerateLayers = (PFN_vkEnumerateInstanceLayerProperties)getProc(nullptr, "vkEnumerateInstanceLayerProperties");
+    REQUIRE(enumerateLayers);
+    uint32_t count = 0;
+    REQUIRE(enumerateLayers(&count, nullptr) == VK_SUCCESS);
+    std::vector<VkLayerProperties> layers(count);
+    REQUIRE(enumerateLayers(&count, layers.data()) == VK_SUCCESS);
+    INFO("Validation qualification requires " << validationLayer);
+    REQUIRE(std::any_of(layers.begin(), layers.end(), [](const VkLayerProperties& layer) { return std::strcmp(layer.layerName, validationLayer) == 0; }));
+
+    desc.enableGraphicsAPIValidation = true;
+#if defined(__linux__)
+    constexpr uint32_t affectedDriver = (610u << 22) | (57u << 14) | (4u << 6);
+    if (desc.adapterDesc->vendor == nri::Vendor::NVIDIA && desc.adapterDesc->driverVersion == affectedDriver) {
+        const auto enumerateExtensions = (PFN_vkEnumerateInstanceExtensionProperties)getProc(nullptr, "vkEnumerateInstanceExtensionProperties");
+        REQUIRE(enumerateExtensions);
+        count = 0;
+        REQUIRE(enumerateExtensions(validationLayer, &count, nullptr) == VK_SUCCESS);
+        std::vector<VkExtensionProperties> extensions(count);
+        REQUIRE(enumerateExtensions(validationLayer, &count, extensions.data()) == VK_SUCCESS);
+        INFO("NVIDIA driver 610.57.04 requires " << VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+        REQUIRE(std::any_of(extensions.begin(), extensions.end(), [](const VkExtensionProperties& extension) { return std::strcmp(extension.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0; }));
+        const VkBool32 uniqueHandles = VK_FALSE;
+        const VkLayerSettingEXT setting = {validationLayer, "unique_handles", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &uniqueHandles};
+        const VkLayerSettingsCreateInfoEXT settings = {VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT, nullptr, 1, &setting};
+        const char* extension = VK_EXT_LAYER_SETTINGS_EXTENSION_NAME;
+        desc.vkExtensions.instanceExtensions = &extension;
+        desc.vkExtensions.instanceExtensionNum = 1;
+        desc.vkInstanceCreateInfoNext = &settings;
+        REQUIRE(nri::nriCreateDevice(desc, device) == nri::Result::SUCCESS);
+        return;
     }
 #endif
-    return nri::nriCreateDevice(desc, device);
+    REQUIRE(nri::nriCreateDevice(desc, device) == nri::Result::SUCCESS);
+}
+#endif
+
+void CreateHardwareDevice(const nri::DeviceCreationDesc& desc, nri::Device*& device, bool apiValidation) {
+#if NRI_ENABLE_VK_SUPPORT
+    if (apiValidation) {
+        CreateValidatedDevice(desc, device);
+        nri::WrapperVKInterface vk = {};
+        REQUIRE(nri::nriGetInterface(*device, "WrapperVKInterface", sizeof(vk), &vk) == nri::Result::SUCCESS);
+        const auto getProc = (PFN_vkGetInstanceProcAddr)vk.GetInstanceProcAddrVK(*device);
+        const auto getTools = (PFN_vkGetPhysicalDeviceToolProperties)getProc((VkInstance)vk.GetInstanceVK(*device), "vkGetPhysicalDeviceToolProperties");
+        REQUIRE(getTools);
+        const auto physicalDevice = (VkPhysicalDevice)vk.GetPhysicalDeviceVK(*device);
+        uint32_t count = 0;
+        REQUIRE(getTools(physicalDevice, &count, nullptr) == VK_SUCCESS);
+        std::vector<VkPhysicalDeviceToolProperties> tools(count);
+        for (auto& tool : tools)
+            tool.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TOOL_PROPERTIES;
+        REQUIRE(getTools(physicalDevice, &count, tools.data()) == VK_SUCCESS);
+        INFO("Validation qualification requires an active " << validationLayer);
+        REQUIRE(std::any_of(tools.begin(), tools.end(), [](const VkPhysicalDeviceToolProperties& tool) { return std::strcmp(tool.layer, validationLayer) == 0; }));
+        return;
+    }
+#else
+    (void)apiValidation;
+#endif
+    REQUIRE(nri::nriCreateDevice(desc, device) == nri::Result::SUCCESS);
 }
 
 nri::GraphicsAPI GetHardwareApi(const nri::AdapterDesc& adapter) {
@@ -119,9 +166,7 @@ uint32_t FillVideoQueueFamilies(const nri::AdapterDesc& adapter, std::array<nri:
     return queueFamilyNum;
 }
 
-} // namespace
-
-TEST_CASE("VID-HW-001 video adapters create queues and expose the interface", "[video][hardware][short]") {
+void CheckVideoQueues(bool apiValidation) {
     uint32_t adapterNum = 0;
     REQUIRE(nri::nriEnumerateAdapters(nullptr, adapterNum) == nri::Result::SUCCESS);
 
@@ -147,8 +192,10 @@ TEST_CASE("VID-HW-001 video adapters create queues and expose the interface", "[
     creationDesc.queueFamilyNum = queueFamilyNum;
     creationDesc.enableNRIValidation = true;
 
+    if (apiValidation && graphicsApi != nri::GraphicsAPI::VK)
+        SKIP("No Vulkan video adapter is available");
     DeviceOwner owner;
-    REQUIRE(CreateHardwareDevice(creationDesc, owner.device) == nri::Result::SUCCESS);
+    CreateHardwareDevice(creationDesc, owner.device, apiValidation);
 
     nri::CoreInterface core = {};
     REQUIRE(nri::nriGetInterface(*owner.device, "CoreInterface", sizeof(core), &core) == nri::Result::SUCCESS);
@@ -174,7 +221,7 @@ TEST_CASE("VID-HW-001 video adapters create queues and expose the interface", "[
     }
 }
 
-TEST_CASE("VID-HW-002 video capability matrix is internally consistent", "[video][hardware][short]") {
+void CheckVideoCapabilities(bool apiValidation) {
     uint32_t adapterNum = 0;
     REQUIRE(nri::nriEnumerateAdapters(nullptr, adapterNum) == nri::Result::SUCCESS);
 
@@ -199,8 +246,10 @@ TEST_CASE("VID-HW-002 video capability matrix is internally consistent", "[video
     creationDesc.queueFamilies = queueFamilies.data();
     creationDesc.queueFamilyNum = queueFamilyNum;
 
+    if (apiValidation && graphicsApi != nri::GraphicsAPI::VK)
+        SKIP("No Vulkan video adapter is available");
     DeviceOwner owner;
-    REQUIRE(CreateHardwareDevice(creationDesc, owner.device) == nri::Result::SUCCESS);
+    CreateHardwareDevice(creationDesc, owner.device, apiValidation);
 
     nri::VideoInterface video = {};
     const nri::Result interfaceResult = nri::nriGetInterface(*owner.device, "VideoInterface", sizeof(video), &video);
@@ -252,3 +301,23 @@ TEST_CASE("VID-HW-002 video capability matrix is internally consistent", "[video
     REQUIRE(supportedCombinationNum != 0);
 #endif
 }
+
+} // namespace
+
+TEST_CASE("VID-HW-001 video adapters create queues and expose the interface", "[video][hardware][short]") {
+    CheckVideoQueues(false);
+}
+
+TEST_CASE("VID-HW-002 video capability matrix is internally consistent", "[video][hardware][short]") {
+    CheckVideoCapabilities(false);
+}
+
+#if NRI_ENABLE_VK_SUPPORT
+TEST_CASE("VID-HW-001 video queues work under Vulkan API validation", "[video][hardware-validation][short]") {
+    CheckVideoQueues(true);
+}
+
+TEST_CASE("VID-HW-002 video capability matrix works under Vulkan API validation", "[video][hardware-validation][short]") {
+    CheckVideoCapabilities(true);
+}
+#endif
