@@ -135,9 +135,11 @@ nri::GraphicsAPI GetHardwareApi(const nri::AdapterDesc& adapter) {
     return nri::GraphicsAPI::NONE;
 }
 
-const nri::AdapterDesc* FindVideoAdapter(const std::vector<nri::AdapterDesc>& adapters, nri::GraphicsAPI& graphicsApi) {
+const nri::AdapterDesc* FindVideoAdapter(const std::vector<nri::AdapterDesc>& adapters, nri::GraphicsAPI& graphicsApi, bool apiValidation) {
     for (const nri::AdapterDesc& adapter : adapters) {
         const nri::GraphicsAPI candidateApi = GetHardwareApi(adapter);
+        if (apiValidation && candidateApi != nri::GraphicsAPI::VK)
+            continue;
 
         if (candidateApi != nri::GraphicsAPI::NONE && (adapter.queueNum[(uint32_t)nri::QueueType::VIDEO_DECODE] || adapter.queueNum[(uint32_t)nri::QueueType::VIDEO_ENCODE])) {
             graphicsApi = candidateApi;
@@ -177,10 +179,10 @@ void CheckVideoQueues(bool apiValidation) {
     REQUIRE(nri::nriEnumerateAdapters(adapters.data(), adapterNum) == nri::Result::SUCCESS);
 
     nri::GraphicsAPI graphicsApi = nri::GraphicsAPI::NONE;
-    const nri::AdapterDesc* selectedAdapter = FindVideoAdapter(adapters, graphicsApi);
+    const nri::AdapterDesc* selectedAdapter = FindVideoAdapter(adapters, graphicsApi, apiValidation);
 
     if (!selectedAdapter)
-        SKIP("No adapter exposes NRI video queues");
+        SKIP((apiValidation ? "No Vulkan adapter exposes NRI video queues" : "No adapter exposes NRI video queues"));
 
     std::array<nri::QueueFamilyDesc, 3> queueFamilies = {};
     const uint32_t queueFamilyNum = FillVideoQueueFamilies(*selectedAdapter, queueFamilies);
@@ -192,8 +194,6 @@ void CheckVideoQueues(bool apiValidation) {
     creationDesc.queueFamilyNum = queueFamilyNum;
     creationDesc.enableNRIValidation = true;
 
-    if (apiValidation && graphicsApi != nri::GraphicsAPI::VK)
-        SKIP("No Vulkan video adapter is available");
     DeviceOwner owner;
     CreateHardwareDevice(creationDesc, owner.device, apiValidation);
 
@@ -232,10 +232,10 @@ void CheckVideoCapabilities(bool apiValidation) {
     REQUIRE(nri::nriEnumerateAdapters(adapters.data(), adapterNum) == nri::Result::SUCCESS);
 
     nri::GraphicsAPI graphicsApi = nri::GraphicsAPI::NONE;
-    const nri::AdapterDesc* selectedAdapter = FindVideoAdapter(adapters, graphicsApi);
+    const nri::AdapterDesc* selectedAdapter = FindVideoAdapter(adapters, graphicsApi, apiValidation);
 
     if (!selectedAdapter)
-        SKIP("No adapter exposes NRI video queues");
+        SKIP((apiValidation ? "No Vulkan adapter exposes NRI video queues" : "No adapter exposes NRI video queues"));
 
     std::array<nri::QueueFamilyDesc, 3> queueFamilies = {};
     const uint32_t queueFamilyNum = FillVideoQueueFamilies(*selectedAdapter, queueFamilies);
@@ -246,8 +246,6 @@ void CheckVideoCapabilities(bool apiValidation) {
     creationDesc.queueFamilies = queueFamilies.data();
     creationDesc.queueFamilyNum = queueFamilyNum;
 
-    if (apiValidation && graphicsApi != nri::GraphicsAPI::VK)
-        SKIP("No Vulkan video adapter is available");
     DeviceOwner owner;
     CreateHardwareDevice(creationDesc, owner.device, apiValidation);
 
