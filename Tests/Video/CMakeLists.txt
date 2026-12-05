@@ -170,9 +170,12 @@ if(NRI_BUILD_VIDEO_HARDWARE_TESTS)
             Catch2::Catch2WithMain
             NRI
     )
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NRI_ENABLE_VK_SUPPORT)
-        find_package(Vulkan REQUIRED)
-        target_link_libraries(NRI_VideoHardwareTests PRIVATE Vulkan::Vulkan)
+    if(NRI_ENABLE_VK_SUPPORT)
+        target_include_directories(NRI_VideoHardwareTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Shared" "${vulkan_headers_SOURCE_DIR}/include")
+        target_link_libraries(NRI_VideoHardwareTests PRIVATE NRI_Shared)
+        if(WIN32)
+            target_link_libraries(NRI_VideoHardwareTests PRIVATE dxgi)
+        endif()
     endif()
     target_compile_definitions(NRI_VideoHardwareTests
         PRIVATE
@@ -185,11 +188,22 @@ if(NRI_BUILD_VIDEO_HARDWARE_TESTS)
 
     catch_discover_tests(NRI_VideoHardwareTests
         TEST_PREFIX "video.hardware."
+        TEST_SPEC "[hardware]"
         PROPERTIES
             LABELS "video-hardware-short"
             RESOURCE_LOCK "nri-video-gpu"
             TIMEOUT 120
     )
+    if(NRI_ENABLE_VK_SUPPORT)
+        catch_discover_tests(NRI_VideoHardwareTests
+            TEST_PREFIX "video.validation."
+            TEST_SPEC "[hardware-validation]"
+            PROPERTIES
+                LABELS "video-hardware-validation"
+                RESOURCE_LOCK "nri-video-gpu"
+                TIMEOUT 120
+        )
+    endif()
 endif()
 
 foreach(test_type Fuzz Stress Soak)
