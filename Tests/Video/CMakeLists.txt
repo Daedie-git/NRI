@@ -173,6 +173,9 @@ if(NRI_BUILD_VIDEO_HARDWARE_TESTS)
     if(NRI_ENABLE_VK_SUPPORT)
         target_include_directories(NRI_VideoHardwareTests PRIVATE "${PROJECT_SOURCE_DIR}/Source/Shared" "${vulkan_headers_SOURCE_DIR}/include")
         target_link_libraries(NRI_VideoHardwareTests PRIVATE NRI_Shared)
+        if(WIN32)
+            target_link_libraries(NRI_VideoHardwareTests PRIVATE dxgi)
+        endif()
     endif()
     target_compile_definitions(NRI_VideoHardwareTests
         PRIVATE
