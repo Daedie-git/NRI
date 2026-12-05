@@ -56,6 +56,10 @@ struct DeviceWGPU final : public DeviceBase {
         return m_IsTimestampQueryInsidePassesSupported;
     }
 
+    inline bool IsMultiDrawIndirectSupported() const {
+        return m_IsMultiDrawIndirectSupported;
+    }
+
     void Destruct() override;
     Result Create(const DeviceCreationDesc& deviceCreationDesc);
     FormatSupportBits GetFormatSupport(Format format) const;
@@ -106,6 +110,7 @@ private:
     VKBindingOffsets m_BindingOffsets = {};
     bool m_IsTimestampQueryInsidePassesSupported = false;
     bool m_IsSubgroupsSupported = false;
+    bool m_IsMultiDrawIndirectSupported = false;
     Lock m_QueueLock;
     Lock m_HostCopyContextLock;
 };
