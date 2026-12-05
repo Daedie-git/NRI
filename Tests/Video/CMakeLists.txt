@@ -170,6 +170,10 @@ if(NRI_BUILD_VIDEO_HARDWARE_TESTS)
             Catch2::Catch2WithMain
             NRI
     )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NRI_ENABLE_VK_SUPPORT)
+        find_package(Vulkan REQUIRED)
+        target_link_libraries(NRI_VideoHardwareTests PRIVATE Vulkan::Vulkan)
+    endif()
     target_compile_definitions(NRI_VideoHardwareTests
         PRIVATE
             ${COMPILE_DEFINITIONS}
