@@ -128,6 +128,9 @@ NriStruct(WrapperVKInterface) {
     VKHandle    (NRI_CALL *GetInstanceVK)                   (const NriRef(Device) device);
     void*       (NRI_CALL *GetInstanceProcAddrVK)           (const NriRef(Device) device);
     void*       (NRI_CALL *GetDeviceProcAddrVK)             (const NriRef(Device) device);
+
+    // Read 64-bit query results on the host without waiting. Returns FAILURE if any result is unavailable.
+    Nri(Result) (NRI_CALL *GetQueryPoolResultsVK)           (const NriRef(QueryPool) queryPool, uint32_t offset, uint32_t num, NriPtr(uint64_t) results);
 };
 
 NRI_API Nri(Result) NRI_CALL nriCreateDeviceFromVKDevice(const NriRef(DeviceCreationVKDesc) deviceDesc, NriOut NriRef(Device*) device);
