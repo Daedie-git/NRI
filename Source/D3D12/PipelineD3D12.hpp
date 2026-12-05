@@ -507,7 +507,8 @@ Result PipelineD3D12::Create(const ComputePipelineDesc& computePipelineDesc) {
     if (lib) {
         ExclusiveScope lock(cache->GetStoreLock());
 
-        lib->StorePipeline(cacheName, m_PipelineState); // ignore failures (e.g., name already present under another root signature), fallback PSO is still valid
+        // A concurrent creation may have stored the same pipeline first. The PSO we created is still valid.
+        lib->StorePipeline(cacheName, m_PipelineState);
     }
 
     return Result::SUCCESS;
