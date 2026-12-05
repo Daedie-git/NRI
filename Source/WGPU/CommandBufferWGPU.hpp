@@ -1629,7 +1629,6 @@ void CommandBufferWGPU::DrawIndexed(const DrawIndexedDesc& drawIndexedDesc) {
 void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
     if (!m_RenderPass)
         return;
-    g_IndirectDrawCommands += drawNum != 0;
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
@@ -1638,11 +1637,14 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
     const BufferWGPU& bufferWGPU = (BufferWGPU&)buffer;
 #if defined(__EMSCRIPTEN__)
     // Multi-draw reads tightly packed arguments; other strides fall back to one draw per record.
+    g_IndirectDrawCommands += drawNum != 0;
     if (m_Device.IsMultiDrawIndirectSupported() && (drawNum <= 1 || stride == sizeof(DrawDesc))) {
         WGPUBuffer count = countBuffer ? (WGPUBuffer)*(const BufferWGPU*)countBuffer : nullptr;
         wgpuRenderPassEncoderMultiDrawIndirect(m_RenderPass, bufferWGPU, offset, drawNum, count, countBufferOffset);
         return;
     }
+#else
+    MaybeUnused(countBuffer, countBufferOffset);
 #endif
     // Without multi-draw-indirect the GPU count cannot cap the loop: every record is drawn, so the producer must have
     // zeroed the records it did not write (an empty record draws nothing).
@@ -1653,7 +1655,6 @@ void CommandBufferWGPU::DrawIndirect(const Buffer& buffer, uint64_t offset, uint
 void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offset, uint32_t drawNum, uint32_t stride, const Buffer* countBuffer, uint64_t countBufferOffset) {
     if (!m_RenderPass)
         return;
-    g_IndirectDrawCommands += drawNum != 0;
 
     BindVertexBuffers();
     BindRootGroup(BindPoint::GRAPHICS);
@@ -1662,15 +1663,16 @@ void CommandBufferWGPU::DrawIndexedIndirect(const Buffer& buffer, uint64_t offse
     const BufferWGPU& bufferWGPU = (BufferWGPU&)buffer;
 #if defined(__EMSCRIPTEN__)
     // Multi-draw reads tightly packed arguments; other strides fall back to one draw per record.
+    g_IndirectDrawCommands += drawNum != 0;
     if (m_Device.IsMultiDrawIndirectSupported() && (drawNum <= 1 || stride == sizeof(DrawIndexedDesc))) {
         WGPUBuffer count = countBuffer ? (WGPUBuffer)*(const BufferWGPU*)countBuffer : nullptr;
         wgpuRenderPassEncoderMultiDrawIndexedIndirect(m_RenderPass, bufferWGPU, offset, drawNum, count, countBufferOffset);
         return;
     }
+#else
+    MaybeUnused(countBuffer, countBufferOffset);
 #endif
-    // The per-record loop cannot read a GPU count; drawing every record would render stale arguments.
     // See DrawIndirect: records beyond the GPU count must have been zeroed by the producer.
-    MaybeUnused(countBufferOffset);
     for (uint32_t i = 0; i < drawNum; i++)
         wgpuRenderPassEncoderDrawIndexedIndirect(m_RenderPass, bufferWGPU, offset + (uint64_t)i * stride);
 }
