@@ -3,7 +3,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstring>
 #include <vector>
+
+#if defined(__linux__) && NRI_ENABLE_VK_SUPPORT
+#    include <vulkan/vulkan.h>
+#endif
 
 #include "NRI.h"
 
@@ -35,6 +40,43 @@ struct DeviceOwner {
 
     nri::Device* device = nullptr;
 };
+
+nri::Result CreateHardwareDevice(nri::DeviceCreationDesc desc, nri::Device*& device) {
+    desc.enableGraphicsAPIValidation = desc.graphicsAPI == nri::GraphicsAPI::VK;
+#if defined(__linux__) && NRI_ENABLE_VK_SUPPORT
+    if (desc.enableGraphicsAPIValidation) {
+        constexpr char layer[] = "VK_LAYER_KHRONOS_validation";
+        static const bool unwrap = [&] {
+            constexpr uint32_t affectedDriver = (610u << 22) | (57u << 14) | (4u << 6);
+            if (desc.adapterDesc->vendor != nri::Vendor::NVIDIA || desc.adapterDesc->driverVersion != affectedDriver)
+                return false;
+
+            uint32_t count = 0;
+            if (vkEnumerateInstanceExtensionProperties(layer, &count, nullptr) != VK_SUCCESS || count == 0)
+                return false;
+            std::vector<VkExtensionProperties> extensions(count);
+            if (vkEnumerateInstanceExtensionProperties(layer, &count, extensions.data()) != VK_SUCCESS)
+                return false;
+            for (uint32_t i = 0; i < count; i++) {
+                if (std::strcmp(extensions[i].extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0)
+                    return true;
+            }
+            return false;
+        }();
+        if (unwrap) {
+            const VkBool32 uniqueHandles = VK_FALSE;
+            const VkLayerSettingEXT setting = {layer, "unique_handles", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &uniqueHandles};
+            const VkLayerSettingsCreateInfoEXT settings = {VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT, nullptr, 1, &setting};
+            const char* extension = VK_EXT_LAYER_SETTINGS_EXTENSION_NAME;
+            desc.vkExtensions.instanceExtensions = &extension;
+            desc.vkExtensions.instanceExtensionNum = 1;
+            desc.vkInstanceCreateInfoNext = &settings;
+            return nri::nriCreateDevice(desc, device);
+        }
+    }
+#endif
+    return nri::nriCreateDevice(desc, device);
+}
 
 nri::GraphicsAPI GetHardwareApi(const nri::AdapterDesc& adapter) {
     if (adapter.supportedGraphicsAPIs & nri::GraphicsAPI::VK)
@@ -106,7 +148,7 @@ TEST_CASE("VID-HW-001 video adapters create queues and expose the interface", "[
     creationDesc.enableNRIValidation = true;
 
     DeviceOwner owner;
-    REQUIRE(nri::nriCreateDevice(creationDesc, owner.device) == nri::Result::SUCCESS);
+    REQUIRE(CreateHardwareDevice(creationDesc, owner.device) == nri::Result::SUCCESS);
 
     nri::CoreInterface core = {};
     REQUIRE(nri::nriGetInterface(*owner.device, "CoreInterface", sizeof(core), &core) == nri::Result::SUCCESS);
@@ -158,7 +200,7 @@ TEST_CASE("VID-HW-002 video capability matrix is internally consistent", "[video
     creationDesc.queueFamilyNum = queueFamilyNum;
 
     DeviceOwner owner;
-    REQUIRE(nri::nriCreateDevice(creationDesc, owner.device) == nri::Result::SUCCESS);
+    REQUIRE(CreateHardwareDevice(creationDesc, owner.device) == nri::Result::SUCCESS);
 
     nri::VideoInterface video = {};
     const nri::Result interfaceResult = nri::nriGetInterface(*owner.device, "VideoInterface", sizeof(video), &video);
