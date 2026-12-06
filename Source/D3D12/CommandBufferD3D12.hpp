@@ -178,13 +178,15 @@ static inline D3D12_BARRIER_SYNC GetBarrierSyncFlags(StageBits stageBits, Access
     if (stageBits & (StageBits::ACCELERATION_STRUCTURE | StageBits::MICROMAP)) {
         flags |= D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
 
-        // D3D12 rejects copy and postbuild-info sync with SHADER_RESOURCE; widen mixed scopes to retain copy coverage.
-        if (accessBits & AccessBits::SHADER_RESOURCE) {
+        // D3D12 rejects copy and postbuild-info sync with SHADER_RESOURCE access; widen mixed scopes to retain copy coverage.
+        constexpr AccessBits shaderResourceAccess = AccessBits::SHADER_RESOURCE | AccessBits::SHADER_BINDING_TABLE | AccessBits::INPUT_ATTACHMENT;
+        if (accessBits & shaderResourceAccess) {
             if (accessBits & (AccessBits::ACCELERATION_STRUCTURE | AccessBits::MICROMAP))
                 return D3D12_BARRIER_SYNC_ALL;
         } else {
             flags |= D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE;
 
+            // There is no "EMIT_POSTBUILD_INFO" flag in VK, moreover "VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR" already includes "ACCELERATION_STRUCTURE_COPY".
             // "EMIT_POSTBUILD_INFO" can't be set if "write" access is expected.
             if (!(accessBits & (AccessBits::ACCELERATION_STRUCTURE_WRITE | AccessBits::MICROMAP_WRITE)))
                 flags |= D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO;
